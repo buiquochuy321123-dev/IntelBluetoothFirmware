@@ -12,45 +12,41 @@ jobs:
 
     - uses: actions/checkout@v4
 
-    - name: Get Lilu SHA
-      id: get-lilu-sha
+    - name: Download Intel BE201 (BlazarU 8087:0037) firmware
       run: |
-        echo "hash=$(git ls-remote https://github.com/acidanthera/Lilu.git HEAD | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
-
-    - name: Cache Lilu
-      id: cache-lilu
-      uses: actions/cache@v4
-      with:
-        path: Lilu.kext
-        key: Lilu-${{ steps.get-lilu-sha.outputs.hash }}
+        mkdir -p IntelBluetoothFirmware/fw
+        for fn in ibt-0093-0291.sfi ibt-0093-0291.ddc; do
+          curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/intel/${fn}" -o "IntelBluetoothFirmware/fw/${fn}" || \
+          curl -fsSL "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/intel/${fn}" -o "IntelBluetoothFirmware/fw/${fn}"
+        done
+        echo "d4168ebda17901369b3ac6bc26576674478df5428bbac2c5dc2f4d64fb5f794a  IntelBluetoothFirmware/fw/ibt-0093-0291.sfi" | shasum -a 256 -c -
+        echo "e0fb10fe29f60607d6507ced3f697492d9611f62c4765feaee59c4bd4101d3e7  IntelBluetoothFirmware/fw/ibt-0093-0291.ddc" | shasum -a 256 -c -
+        ls -lh IntelBluetoothFirmware/fw/ibt-0093-0291.*
 
     - name: Install MacKernelSDK
       run: |
         git clone --depth=1 https://github.com/acidanthera/MacKernelSDK.git
 
-    - name: Install Lilu SDK
-      if: steps.cache-lilu.outputs.cache-hit != 'true'
+    - name: Build IntelBluetoothFirmware Release
       run: |
-        git clone --depth=1 https://github.com/acidanthera/Lilu.git
-        cd Lilu || exit 1
-        ln -s ../MacKernelSDK MacKernelSDK
-        xcodebuild -configuration Debug -arch x86_64 | xcpretty && ret=${PIPESTATUS[0]}
-        if [[ $ret -ne 0 || ! -d build/Debug/Lilu.kext ]]; then
-          exit 1
-        fi
-        cp -R build/Debug/Lilu.kext ../
-
-    - name: Debug Build
-      run: |
-        xcodebuild -alltargets -configuration Debug | xcpretty && exit ${PIPESTATUS[0]}
-
-    - name: Release Build
-      run: |
-        xcodebuild -alltargets -configuration Release | xcpretty && exit ${PIPESTATUS[0]}
+        xcodebuild \
+          -target IntelBluetoothFirmware \
+          -configuration Release \
+          -arch x86_64 \
+          CODE_SIGNING_ALLOWED=NO \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGN_IDENTITY=""
+        plutil -lint build/Release/IntelBluetoothFirmware.kext/Contents/Info.plist
+        lipo build/Release/IntelBluetoothFirmware.kext/Contents/MacOS/IntelBluetoothFirmware -verify_arch x86_64
+        strings build/Release/IntelBluetoothFirmware.kext/Contents/MacOS/IntelBluetoothFirmware | grep -F "ibt-0093-0291.sfi"
+        strings build/Release/IntelBluetoothFirmware.kext/Contents/MacOS/IntelBluetoothFirmware | grep -F "ibt-0093-0291.ddc"
+        cd build/Release
+        zip -qry IntelBluetoothFirmware-BE201-0037.zip IntelBluetoothFirmware.kext
+        ls -lh IntelBluetoothFirmware-BE201-0037.zip
 
     - name: Upload to Artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ github.event.repository.name }}
-        path: build/*/*.zip
+        name: IntelBluetoothFirmware-BE201-0037
+        path: build/Release/IntelBluetoothFirmware-BE201-0037.zip
         if-no-files-found: error

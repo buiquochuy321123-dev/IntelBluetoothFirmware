@@ -67,6 +67,29 @@ bootloaderSetupTLV(IntelVersionTLV *verTLV)
         XYLog("Boot failed\n");
         return false;
     }
+
+    /* Send DSBR command (0xfc0a) for Gale Peak (0x1c) / BlazarU (0x1d) in OP mode,
+     * matching Linux btintel_set_dsbr() default BRI drive strength.
+     */
+    {
+        uint8_t hwVar = INTEL_HW_VARIANT(verTLV->cnvi_bt);
+        if (hwVar == 0x1c || hwVar == 0x1d) {
+            uint8_t dsbrBuf[CMD_BUF_MAX_SIZE], dsbrResp[CMD_BUF_MAX_SIZE];
+            uint32_t dsbrActLen = 0;
+            HciCommandHdr *dsbrCmd = (HciCommandHdr *)dsbrBuf;
+            memset(dsbrBuf, 0, sizeof(dsbrBuf));
+            memset(dsbrResp, 0, sizeof(dsbrResp));
+            dsbrCmd->opcode = OSSwapHostToLittleInt16(0xfc0a);
+            dsbrCmd->len = 2;
+            dsbrCmd->data[0] = 0x00;
+            dsbrCmd->data[1] = 0x00;
+            if (!intelSendHCISync(dsbrCmd, dsbrResp, sizeof(dsbrResp), &dsbrActLen, HCI_CMD_TIMEOUT)) {
+                XYLog("DSBR (0xfc0a) command failed (non-fatal)\n");
+            } else {
+                XYLog("DSBR (0xfc0a) sent successfully (actLen=%u)\n", dsbrActLen);
+            }
+        }
+    }
     
     getFirmware(verTLV, ddcname, sizeof(ddcname), "ddc");
     
@@ -217,6 +240,7 @@ setup()
         case 0x19:
         case 0x1b:
         case 0x1c:
+        case 0x1d:      /* BlazarU (BE201) */
             /* Display version information of TLV type */
             versionInfoTLV(&verTLV);
             
@@ -302,6 +326,7 @@ downloadFirmware(IntelVersionTLV *ver, uint32_t *bootParams)
          * FW download.
          */
         resetToBootloader();
+        ret = false;
         goto done;
     }
     
@@ -631,6 +656,7 @@ versionInfoTLV(IntelVersionTLV *version)
         case 0x19:    /* Slr-F */
         case 0x1b:    /* Mgr */
         case 0x1c:    /* Gale Peak (GaP) */
+        case 0x1d:    /* BlazarU (BE201) */
             break;
         default:
             XYLog("Unsupported Intel hardware variant (0x%x)\n",
